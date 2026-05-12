@@ -47,6 +47,14 @@ const PALETTE: [(u8, u8, u8); 37] = [
 
 const GLYPHS: &[u8] = b"  ..::-==+**##%@";
 
+fn max_heat() -> i16 {
+    (PALETTE.len() - 1) as i16
+}
+
+fn cooled_heat(below: u8, decay: u8) -> u8 {
+    (below as i16 - decay as i16).clamp(0, max_heat()) as u8
+}
+
 #[derive(Clone)]
 struct Rng {
     state: u64,
@@ -119,7 +127,7 @@ impl Fire {
                 let target_y = y - 1;
                 let target_idx = target_y * self.width + target_x;
 
-                self.heat[target_idx] = below.saturating_sub(decay).min(36) as u8;
+                self.heat[target_idx] = cooled_heat(below as u8, decay as u8);
             }
         }
 
@@ -144,7 +152,7 @@ impl Fire {
 
         for y in 0..self.height {
             for x in 0..self.width {
-                let heat = self.heat[y * self.width + x] as usize;
+                let heat = (self.heat[y * self.width + x] as usize).min(PALETTE.len() - 1);
                 let (r, g, b) = PALETTE[heat];
                 let glyph_idx = heat * (GLYPHS.len() - 1) / (PALETTE.len() - 1);
                 let glyph = GLYPHS[glyph_idx] as char;
@@ -190,10 +198,14 @@ fn main() -> io::Result<()> {
     let mut fire = Fire::new(width, height);
     let mut out = io::stdout().lock();
     let start = Instant::now();
+    let frames = env::var("FIRE_FRAMES")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(3_600);
 
     write!(out, "\x1b[2J\x1b[?25l")?;
 
-    for frame in 0..3_600 {
+    for frame in 0..frames {
         let elapsed = start.elapsed().as_secs_f32();
         fire.step(frame);
         fire.render(&mut out, elapsed, frame)?;
@@ -202,4 +214,31 @@ fn main() -> io::Result<()> {
 
     write!(out, "\x1b[?25h\x1b[0m")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cooling_never_wraps_below_zero() {
+        assert_eq!(cooled_heat(0, 1), 0);
+        assert_eq!(cooled_heat(0, 3), 0);
+    }
+
+    #[test]
+    fn simulated_heat_stays_inside_palette() {
+        let mut fire = Fire::new(80, 30);
+
+        for frame in 0..240 {
+            fire.step(frame);
+
+            for &heat in &fire.heat {
+                assert!(
+                    usize::from(heat) < PALETTE.len(),
+                    "heat {heat} escaped the palette at frame {frame}"
+                );
+            }
+        }
+    }
 }
